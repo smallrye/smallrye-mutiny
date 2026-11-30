@@ -1,6 +1,6 @@
 # GENERATED FILE, DO NOT EDIT DIRECTLY (see .build/UpdateDocsAttributesFiles.java)
 attributes:
-    project-version: 3.3.1
+    project-version: 3.3.2
     versions:
-        mutiny: 3.3.1
+        mutiny: 3.3.2
         vertx_bindings: 3.23.1
