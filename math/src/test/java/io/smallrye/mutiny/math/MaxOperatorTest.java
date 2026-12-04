@@ -1,7 +1,5 @@
 package io.smallrye.mutiny.math;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
@@ -59,6 +57,17 @@ public class MaxOperatorTest {
         Assertions.assertEquals("g", max);
     }
 
+    @Test
+    public void testWithRepeatedMaxValues() {
+        AssertSubscriber<String> subscriber = Multi.createFrom()
+                .items("a", "b", "c", "c", "b", "c", "d")
+                .plug(Math.max())
+                .subscribe().withSubscriber(AssertSubscriber.create(10));
+
+        subscriber.awaitCompletion()
+                .assertItems("a", "b", "c", "d");
+    }
+
     @RepeatedTest(1000)
     public void testWithItemsAndFailure() {
         AssertSubscriber<String> subscriber = Multi.createFrom().items("a", "b", "c", "c", "a", "c", "e", "a", "q", "x")
@@ -70,9 +79,7 @@ public class MaxOperatorTest {
         subscriber.awaitItems(3)
                 .assertItems("a", "b", "c")
                 .request(10)
-                .awaitFailure();
-
-        // We can't be completely deterministic as the failure is sent immediately (not following the request and emission)
-        assertThat(subscriber.getItems()).startsWith("a", "b", "c").hasSizeGreaterThanOrEqualTo(5);
+                .awaitFailure()
+                .assertItems("a", "b", "c", "e", "q", "x");
     }
 }
