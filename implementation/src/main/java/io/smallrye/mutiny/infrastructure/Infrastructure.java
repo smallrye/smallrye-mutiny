@@ -4,6 +4,7 @@ import static io.smallrye.mutiny.helpers.ParameterValidation.nonNull;
 import static io.smallrye.mutiny.helpers.ParameterValidation.positive;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -40,17 +41,6 @@ public class Infrastructure {
     private static final boolean DISABLE_CALLBACK_DECORATORS = Boolean.getBoolean(DISABLE_CALLBACK_DECORATORS_PROP_NAME);
 
     static {
-        ServiceLoader<ExecutorConfiguration> executorLoader = ServiceLoader.load(ExecutorConfiguration.class);
-        Iterator<ExecutorConfiguration> iterator = executorLoader.iterator();
-        if (iterator.hasNext()) {
-            ExecutorConfiguration next = iterator.next();
-            setDefaultExecutor(nonNull(next.getDefaultWorkerExecutor(), "executor"));
-        } else {
-            setDefaultExecutor();
-        }
-
-        reload();
-
         resetCanCallerThreadBeBlockedSupplier();
     }
 
@@ -67,17 +57,49 @@ public class Infrastructure {
 
     private static int multiOverflowDefaultBufferSize = 128;
 
-    private static int bufferSizeXs = 32;
-    private static int bufferSizeS = 256;
+    private static int bufferSizeXs = resolveBufferSize("mutiny.buffer-size.xs", 32, 8);
+    private static int bufferSizeS = resolveBufferSize("mutiny.buffer-size.s", 256, 16);
 
     public static void reload() {
-        clearInterceptors();
         reloadUniInterceptors();
         reloadMultiInterceptors();
         reloadCallbackDecorators();
         multiOverflowDefaultBufferSize = 128;
-        bufferSizeXs = 32;
-        bufferSizeS = 256;
+        bufferSizeXs = resolveBufferSize("mutiny.buffer-size.xs", 32, 8);
+        bufferSizeS = resolveBufferSize("mutiny.buffer-size.s", 256, 16);
+    }
+
+    public static void configure(InfrastructureConfiguration config) {
+        nonNull(config, "config");
+        if (config.getDefaultExecutor() != null) {
+            setDefaultExecutor(config.getDefaultExecutor(), false);
+        } else if (DEFAULT_EXECUTOR == null) {
+            setDefaultExecutor();
+        }
+        UNI_INTERCEPTORS = sortedByOrdinal(config.getUniInterceptors().toArray(new UniInterceptor[0]));
+        MULTI_INTERCEPTORS = sortedByOrdinal(config.getMultiInterceptors().toArray(new MultiInterceptor[0]));
+        CALLBACK_DECORATORS = sortedByOrdinal(config.getCallbackDecorators().toArray(new CallbackDecorator[0]));
+        if (config.getDroppedExceptionHandler() != null) {
+            droppedExceptionHandler = config.getDroppedExceptionHandler();
+        }
+        if (config.getCanCallerThreadBeBlockedSupplier() != null) {
+            canCallerThreadBeBlockedSupplier = config.getCanCallerThreadBeBlockedSupplier();
+        }
+        if (config.getOperatorLogger() != null) {
+            operatorLogger = config.getOperatorLogger();
+        }
+        if (config.getCompletableFutureWrapper() != null) {
+            completableFutureWrapper = config.getCompletableFutureWrapper();
+        }
+        if (config.getBufferSizeXs() > 0) {
+            bufferSizeXs = config.getBufferSizeXs();
+        }
+        if (config.getBufferSizeS() > 0) {
+            bufferSizeS = config.getBufferSizeS();
+        }
+        if (config.getMultiOverflowDefaultBufferSize() > 0) {
+            multiOverflowDefaultBufferSize = config.getMultiOverflowDefaultBufferSize();
+        }
     }
 
     /**
@@ -122,24 +144,57 @@ public class Infrastructure {
     }
 
     public static ScheduledExecutorService getDefaultWorkerPool() {
+        if (DEFAULT_SCHEDULER == null) {
+            getDefaultExecutor();
+        }
         return DEFAULT_SCHEDULER;
     }
 
     public static Executor getDefaultExecutor() {
+        if (DEFAULT_EXECUTOR == null) {
+            ServiceLoader<ExecutorConfiguration> loader = ServiceLoader.load(ExecutorConfiguration.class);
+            Iterator<ExecutorConfiguration> iterator = loader.iterator();
+            if (iterator.hasNext()) {
+                setDefaultExecutor(nonNull(iterator.next().getDefaultWorkerExecutor(), "executor"));
+            } else {
+                setDefaultExecutor();
+            }
+        }
         return DEFAULT_EXECUTOR;
+    }
+
+    private static UniInterceptor[] uniInterceptors() {
+        if (UNI_INTERCEPTORS == null) {
+            reloadUniInterceptors();
+        }
+        return UNI_INTERCEPTORS;
+    }
+
+    private static MultiInterceptor[] multiInterceptors() {
+        if (MULTI_INTERCEPTORS == null) {
+            reloadMultiInterceptors();
+        }
+        return MULTI_INTERCEPTORS;
+    }
+
+    private static CallbackDecorator[] callbackDecorators() {
+        if (CALLBACK_DECORATORS == null) {
+            reloadCallbackDecorators();
+        }
+        return CALLBACK_DECORATORS;
     }
 
     public static <T> Uni<T> onUniCreation(Uni<T> instance) {
         Uni<T> current = instance;
-        for (UniInterceptor itcp : UNI_INTERCEPTORS) {
-            current = itcp.onUniCreation(current);
+        for (UniInterceptor interceptor : uniInterceptors()) {
+            current = interceptor.onUniCreation(current);
         }
         return current;
     }
 
     public static <T> Multi<T> onMultiCreation(Multi<T> instance) {
         Multi<T> current = instance;
-        for (MultiInterceptor interceptor : MULTI_INTERCEPTORS) {
+        for (MultiInterceptor interceptor : multiInterceptors()) {
             current = interceptor.onMultiCreation(current);
         }
         return current;
@@ -147,7 +202,7 @@ public class Infrastructure {
 
     public static <T> UniSubscriber<? super T> onUniSubscription(Uni<T> instance, UniSubscriber<? super T> subscriber) {
         UniSubscriber<? super T> current = subscriber;
-        for (UniInterceptor interceptor : UNI_INTERCEPTORS) {
+        for (UniInterceptor interceptor : uniInterceptors()) {
             current = interceptor.onSubscription(instance, current);
         }
         return current;
@@ -156,15 +211,15 @@ public class Infrastructure {
     public static <T> Subscriber<? super T> onMultiSubscription(Flow.Publisher<? extends T> instance,
             Subscriber<? super T> subscriber) {
         Subscriber<? super T> current = subscriber;
-        for (MultiInterceptor itcp : MULTI_INTERCEPTORS) {
-            current = itcp.onSubscription(instance, current);
+        for (MultiInterceptor interceptor : multiInterceptors()) {
+            current = interceptor.onSubscription(instance, current);
         }
         return current;
     }
 
     public static <T> Supplier<T> decorate(Supplier<T> supplier) {
         Supplier<T> current = supplier;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -172,7 +227,7 @@ public class Infrastructure {
 
     public static <T> Consumer<T> decorate(Consumer<T> consumer) {
         Consumer<T> current = consumer;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -180,7 +235,7 @@ public class Infrastructure {
 
     public static LongConsumer decorate(LongConsumer consumer) {
         LongConsumer current = consumer;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -188,7 +243,7 @@ public class Infrastructure {
 
     public static <R> LongFunction<R> decorate(LongFunction<R> function) {
         LongFunction<R> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -196,7 +251,7 @@ public class Infrastructure {
 
     public static Runnable decorate(Runnable runnable) {
         Runnable current = runnable;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -204,7 +259,7 @@ public class Infrastructure {
 
     public static <V> Callable<V> decorate(Callable<V> callable) {
         Callable<V> current = callable;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -212,7 +267,7 @@ public class Infrastructure {
 
     public static <T1, T2> BiConsumer<T1, T2> decorate(BiConsumer<T1, T2> consumer) {
         BiConsumer<T1, T2> current = consumer;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -220,7 +275,7 @@ public class Infrastructure {
 
     public static <I1, I2, I3, O> Functions.Function3<I1, I2, I3, O> decorate(Functions.Function3<I1, I2, I3, O> function) {
         Functions.Function3<I1, I2, I3, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -229,7 +284,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, O> Functions.Function4<I1, I2, I3, I4, O> decorate(
             Functions.Function4<I1, I2, I3, I4, O> function) {
         Functions.Function4<I1, I2, I3, I4, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -238,7 +293,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, I5, O> Functions.Function5<I1, I2, I3, I4, I5, O> decorate(
             Functions.Function5<I1, I2, I3, I4, I5, O> function) {
         Functions.Function5<I1, I2, I3, I4, I5, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -247,7 +302,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, I5, I6, O> Functions.Function6<I1, I2, I3, I4, I5, I6, O> decorate(
             Functions.Function6<I1, I2, I3, I4, I5, I6, O> function) {
         Functions.Function6<I1, I2, I3, I4, I5, I6, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -256,7 +311,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, I5, I6, I7, O> Functions.Function7<I1, I2, I3, I4, I5, I6, I7, O> decorate(
             Functions.Function7<I1, I2, I3, I4, I5, I6, I7, O> function) {
         Functions.Function7<I1, I2, I3, I4, I5, I6, I7, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -265,7 +320,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, I5, I6, I7, I8, O> Functions.Function8<I1, I2, I3, I4, I5, I6, I7, I8, O> decorate(
             Functions.Function8<I1, I2, I3, I4, I5, I6, I7, I8, O> function) {
         Functions.Function8<I1, I2, I3, I4, I5, I6, I7, I8, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -274,7 +329,7 @@ public class Infrastructure {
     public static <I1, I2, I3, I4, I5, I6, I7, I8, I9, O> Functions.Function9<I1, I2, I3, I4, I5, I6, I7, I8, I9, O> decorate(
             Functions.Function9<I1, I2, I3, I4, I5, I6, I7, I8, I9, O> function) {
         Functions.Function9<I1, I2, I3, I4, I5, I6, I7, I8, I9, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -282,7 +337,7 @@ public class Infrastructure {
 
     public static <I, O> Function<I, O> decorate(Function<I, O> function) {
         Function<I, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -290,7 +345,7 @@ public class Infrastructure {
 
     public static <I1, I2, O> BiFunction<I1, I2, O> decorate(BiFunction<I1, I2, O> function) {
         BiFunction<I1, I2, O> current = function;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -298,7 +353,7 @@ public class Infrastructure {
 
     public static <T> BinaryOperator<T> decorate(BinaryOperator<T> operator) {
         BinaryOperator<T> current = operator;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -307,7 +362,7 @@ public class Infrastructure {
     public static <T1, T2, T3> Functions.TriConsumer<T1, T2, T3> decorate(
             Functions.TriConsumer<T1, T2, T3> consumer) {
         Functions.TriConsumer<T1, T2, T3> current = consumer;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -354,20 +409,22 @@ public class Infrastructure {
     public static void reloadUniInterceptors() {
         ServiceLoader<UniInterceptor> loader = ServiceLoader.load(UniInterceptor.class);
         List<UniInterceptor> interceptors = toInterceptorList(loader);
-        UNI_INTERCEPTORS = interceptors.toArray(UNI_INTERCEPTORS);
+        UNI_INTERCEPTORS = interceptors.toArray(new UniInterceptor[0]);
     }
 
     public static void reloadMultiInterceptors() {
         ServiceLoader<MultiInterceptor> loader = ServiceLoader.load(MultiInterceptor.class);
         List<MultiInterceptor> interceptors = toInterceptorList(loader);
-        MULTI_INTERCEPTORS = interceptors.toArray(MULTI_INTERCEPTORS);
+        MULTI_INTERCEPTORS = interceptors.toArray(new MultiInterceptor[0]);
     }
 
     public static void reloadCallbackDecorators() {
-        if (!DISABLE_CALLBACK_DECORATORS) {
+        if (DISABLE_CALLBACK_DECORATORS) {
+            CALLBACK_DECORATORS = new CallbackDecorator[0];
+        } else {
             ServiceLoader<CallbackDecorator> loader = ServiceLoader.load(CallbackDecorator.class);
             List<CallbackDecorator> interceptors = toInterceptorList(loader);
-            CALLBACK_DECORATORS = interceptors.toArray(CALLBACK_DECORATORS);
+            CALLBACK_DECORATORS = interceptors.toArray(new CallbackDecorator[0]);
         }
     }
 
@@ -377,6 +434,11 @@ public class Infrastructure {
             interceptors.add(item);
         }
         interceptors.sort(MutinyInterceptorComparator.INSTANCE);
+        return interceptors;
+    }
+
+    private static <T extends MutinyInterceptor> T[] sortedByOrdinal(T[] interceptors) {
+        Arrays.sort(interceptors, MutinyInterceptorComparator.INSTANCE);
         return interceptors;
     }
 
@@ -402,7 +464,7 @@ public class Infrastructure {
 
     public static BooleanSupplier decorate(BooleanSupplier supplier) {
         BooleanSupplier current = supplier;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -410,7 +472,7 @@ public class Infrastructure {
 
     public static <T> Predicate<T> decorate(Predicate<T> predicate) {
         Predicate<T> current = predicate;
-        for (CallbackDecorator interceptor : CALLBACK_DECORATORS) {
+        for (CallbackDecorator interceptor : callbackDecorators()) {
             current = interceptor.decorate(current);
         }
         return current;
@@ -462,18 +524,21 @@ public class Infrastructure {
         multiOverflowDefaultBufferSize = positive(size, "size");
     }
 
+    private static int resolveBufferSize(String property, int defaultValue, int minimum) {
+        String propVal = System.getProperty(property);
+        if (propVal != null) {
+            return Math.max(minimum, Integer.parseInt(propVal));
+        }
+        return defaultValue;
+    }
+
     /**
      * Get the xs buffer size (for internal usage).
      *
      * @return the buffer size
      */
     public static int getBufferSizeXs() {
-        String propVal = System.getProperty("mutiny.buffer-size.xs");
-        if (propVal != null) {
-            return Math.max(8, Integer.parseInt(propVal));
-        } else {
-            return bufferSizeXs;
-        }
+        return bufferSizeXs;
     }
 
     /**
@@ -491,12 +556,7 @@ public class Infrastructure {
      * @return the buffer size
      */
     public static int getBufferSizeS() {
-        String propVal = System.getProperty("mutiny.buffer-size.s");
-        if (propVal != null) {
-            return Math.max(16, Integer.parseInt(propVal));
-        } else {
-            return bufferSizeS;
-        }
+        return bufferSizeS;
     }
 
     /**
