@@ -16,9 +16,9 @@ import java.util.function.UnaryOperator;
 public final class InfrastructureConfiguration {
 
     private Executor defaultExecutor;
-    private List<UniInterceptor> uniInterceptors;
-    private List<MultiInterceptor> multiInterceptors;
-    private List<CallbackDecorator> callbackDecorators;
+    private List<UniInterceptor> uniInterceptors = List.of();
+    private List<MultiInterceptor> multiInterceptors = List.of();
+    private List<CallbackDecorator> callbackDecorators = List.of();
     private Consumer<Throwable> droppedExceptionHandler;
     private BooleanSupplier canCallerThreadBeBlockedSupplier;
     private Infrastructure.OperatorLogger operatorLogger;

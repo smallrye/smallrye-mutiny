@@ -4,10 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterEach;
@@ -215,5 +221,172 @@ class InfrastructureTest {
         Infrastructure.configure(new InfrastructureConfiguration()
                 .withCanCallerThreadBeBlockedSupplier(() -> false));
         assertThat(Infrastructure.canCallerThreadBeBlocked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("configure() replaces previously configured interceptors and callback decorators")
+    void configureReplacesInterceptors() {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        Infrastructure.configure(new InfrastructureConfiguration()
+                .withUniInterceptors(List.of(uniInterceptor("uni", 100, calls)))
+                .withMultiInterceptors(List.of(multiInterceptor("multi", 100, calls)))
+                .withCallbackDecorators(List.of(callbackDecorator("decorator", 100, calls))));
+        Infrastructure.configure(new InfrastructureConfiguration());
+        Uni.createFrom().item(1);
+        Multi.createFrom().item(1);
+        Infrastructure.decorate((Runnable) () -> {
+        });
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    @DisplayName("configure() sorts interceptors and callback decorators by ordinal")
+    void configureSortsByOrdinal() {
+        List<String> uniCalls = new CopyOnWriteArrayList<>();
+        List<String> multiCalls = new CopyOnWriteArrayList<>();
+        List<String> decoratorCalls = new CopyOnWriteArrayList<>();
+        Infrastructure.configure(new InfrastructureConfiguration()
+                .withUniInterceptors(List.of(
+                        uniInterceptor("uni-200", 200, uniCalls),
+                        uniInterceptor("uni-1", 1, uniCalls)))
+                .withMultiInterceptors(List.of(
+                        multiInterceptor("multi-200", 200, multiCalls),
+                        multiInterceptor("multi-1", 1, multiCalls)))
+                .withCallbackDecorators(List.of(
+                        callbackDecorator("decorator-200", 200, decoratorCalls),
+                        callbackDecorator("decorator-1", 1, decoratorCalls))));
+        Uni.createFrom().item(1);
+        Multi.createFrom().item(1);
+        Infrastructure.decorate((Runnable) () -> {
+        });
+        assertThat(uniCalls).startsWith("uni-1", "uni-200");
+        assertThat(multiCalls).startsWith("multi-1", "multi-200");
+        assertThat(decoratorCalls).startsWith("decorator-1", "decorator-200");
+    }
+
+    private static UniInterceptor uniInterceptor(String name, int ordinal, List<String> calls) {
+        return new UniInterceptor() {
+            @Override
+            public int ordinal() {
+                return ordinal;
+            }
+
+            @Override
+            public <T> Uni<T> onUniCreation(Uni<T> uni) {
+                calls.add(name);
+                return uni;
+            }
+        };
+    }
+
+    private static MultiInterceptor multiInterceptor(String name, int ordinal, List<String> calls) {
+        return new MultiInterceptor() {
+            @Override
+            public int ordinal() {
+                return ordinal;
+            }
+
+            @Override
+            public <T> Multi<T> onMultiCreation(Multi<T> multi) {
+                calls.add(name);
+                return multi;
+            }
+        };
+    }
+
+    private static CallbackDecorator callbackDecorator(String name, int ordinal, List<String> calls) {
+        return new CallbackDecorator() {
+            @Override
+            public int ordinal() {
+                return ordinal;
+            }
+
+            @Override
+            public Runnable decorate(Runnable runnable) {
+                calls.add(name);
+                return runnable;
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("configure() with nothing set bypasses ServiceLoader for every category")
+    void configureBypassesServiceLoader() throws Exception {
+        IsolatingClassLoader loader = new IsolatingClassLoader(getClass().getClassLoader());
+        Thread thread = Thread.currentThread();
+        ClassLoader tccl = thread.getContextClassLoader();
+        thread.setContextClassLoader(loader);
+        try {
+            Runnable scenario = (Runnable) loader.loadClass(ConfigureThenUse.class.getName())
+                    .getConstructor().newInstance();
+            scenario.run();
+        } finally {
+            thread.setContextClassLoader(tccl);
+        }
+        assertThat(loader.serviceLookups).isEmpty();
+    }
+
+    public static class ConfigureThenUse implements Runnable {
+        @Override
+        public void run() {
+            Infrastructure.configure(new InfrastructureConfiguration());
+            Executor executor = Infrastructure.getDefaultExecutor();
+            ScheduledExecutorService workerPool = Infrastructure.getDefaultWorkerPool();
+            try {
+                assertThat(executor).isNotNull();
+                assertThat(workerPool).isNotNull();
+                assertThat(Uni.createFrom().item(1).onItem().transform(i -> i + 1).await().indefinitely())
+                        .isEqualTo(2);
+                assertThat(Multi.createFrom().items(1, 2, 3).collect().asList().await().indefinitely())
+                        .containsExactly(1, 2, 3);
+            } finally {
+                ((ExecutorService) executor).shutdownNow();
+                workerPool.shutdownNow();
+            }
+        }
+    }
+
+    // Loads io.smallrye.mutiny classes in isolation (fresh Infrastructure static state) and records
+    // ServiceLoader lookups for Mutiny SPIs when used as the thread context class loader.
+    static class IsolatingClassLoader extends ClassLoader {
+
+        final List<String> serviceLookups = new CopyOnWriteArrayList<>();
+
+        IsolatingClassLoader(ClassLoader parent) {
+            super(parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith("io.smallrye.mutiny.")) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    try (InputStream in = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                        if (in == null) {
+                            throw new ClassNotFoundException(name);
+                        }
+                        byte[] bytes = in.readAllBytes();
+                        loaded = defineClass(name, bytes, 0, bytes.length);
+                    } catch (IOException e) {
+                        throw new ClassNotFoundException(name, e);
+                    }
+                }
+                if (resolve) {
+                    resolveClass(loaded);
+                }
+                return loaded;
+            }
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws IOException {
+            if (name.startsWith("META-INF/services/io.smallrye.mutiny.")) {
+                serviceLookups.add(name);
+            }
+            return super.getResources(name);
+        }
     }
 }

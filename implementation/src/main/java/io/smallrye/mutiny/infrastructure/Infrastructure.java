@@ -4,6 +4,7 @@ import static io.smallrye.mutiny.helpers.ParameterValidation.nonNull;
 import static io.smallrye.mutiny.helpers.ParameterValidation.positive;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -81,16 +82,12 @@ public class Infrastructure {
         nonNull(config, "config");
         if (config.getDefaultExecutor() != null) {
             setDefaultExecutor(config.getDefaultExecutor(), false);
+        } else if (DEFAULT_EXECUTOR == null) {
+            setDefaultExecutor();
         }
-        if (config.getUniInterceptors() != null) {
-            UNI_INTERCEPTORS = config.getUniInterceptors().toArray(new UniInterceptor[0]);
-        }
-        if (config.getMultiInterceptors() != null) {
-            MULTI_INTERCEPTORS = config.getMultiInterceptors().toArray(new MultiInterceptor[0]);
-        }
-        if (config.getCallbackDecorators() != null) {
-            CALLBACK_DECORATORS = config.getCallbackDecorators().toArray(new CallbackDecorator[0]);
-        }
+        UNI_INTERCEPTORS = sortedByOrdinal(config.getUniInterceptors().toArray(new UniInterceptor[0]));
+        MULTI_INTERCEPTORS = sortedByOrdinal(config.getMultiInterceptors().toArray(new MultiInterceptor[0]));
+        CALLBACK_DECORATORS = sortedByOrdinal(config.getCallbackDecorators().toArray(new CallbackDecorator[0]));
         if (config.getDroppedExceptionHandler() != null) {
             droppedExceptionHandler = config.getDroppedExceptionHandler();
         }
@@ -446,6 +443,11 @@ public class Infrastructure {
             interceptors.add(item);
         }
         interceptors.sort(MutinyInterceptorComparator.INSTANCE);
+        return interceptors;
+    }
+
+    private static <T extends MutinyInterceptor> T[] sortedByOrdinal(T[] interceptors) {
+        Arrays.sort(interceptors, MutinyInterceptorComparator.INSTANCE);
         return interceptors;
     }
 
