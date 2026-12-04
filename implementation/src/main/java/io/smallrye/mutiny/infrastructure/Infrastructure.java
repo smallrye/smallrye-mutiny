@@ -61,18 +61,9 @@ public class Infrastructure {
     private static int bufferSizeS = resolveBufferSize("mutiny.buffer-size.s", 256, 16);
 
     public static void reload() {
-        ServiceLoader<ExecutorConfiguration> executorLoader = ServiceLoader.load(ExecutorConfiguration.class);
-        Iterator<ExecutorConfiguration> iterator = executorLoader.iterator();
-        if (iterator.hasNext()) {
-            ExecutorConfiguration next = iterator.next();
-            setDefaultExecutor(nonNull(next.getDefaultWorkerExecutor(), "executor"));
-        } else {
-            setDefaultExecutor();
-        }
         reloadUniInterceptors();
         reloadMultiInterceptors();
         reloadCallbackDecorators();
-        resetCanCallerThreadBeBlockedSupplier();
         multiOverflowDefaultBufferSize = 128;
         bufferSizeXs = resolveBufferSize("mutiny.buffer-size.xs", 32, 8);
         bufferSizeS = resolveBufferSize("mutiny.buffer-size.s", 256, 16);

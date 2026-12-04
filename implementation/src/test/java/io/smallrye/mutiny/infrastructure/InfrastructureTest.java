@@ -31,6 +31,8 @@ class InfrastructureTest {
     @AfterEach
     void reset() {
         Infrastructure.resetDroppedExceptionHandler();
+        Infrastructure.resetCanCallerThreadBeBlockedSupplier();
+        Infrastructure.setDefaultExecutor();
         Infrastructure.reload();
     }
 
@@ -178,6 +180,24 @@ class InfrastructureTest {
             assertThat(previous.isShutdown()).isFalse();
         } finally {
             previous.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("reload() keeps the default executor and the caller thread blocking check supplier")
+    void reloadKeepsExecutorAndBlockingSupplier() {
+        ExecutorService executor = Executors.newCachedThreadPool();
+        try {
+            Infrastructure.setDefaultExecutor(executor, false);
+            Infrastructure.setCanCallerThreadBeBlockedSupplier(() -> false);
+
+            Infrastructure.reload();
+
+            assertThat(Infrastructure.getDefaultExecutor()).isSameAs(executor);
+            assertThat(executor.isShutdown()).isFalse();
+            assertThat(Infrastructure.canCallerThreadBeBlocked()).isFalse();
+        } finally {
+            executor.shutdownNow();
         }
     }
 
