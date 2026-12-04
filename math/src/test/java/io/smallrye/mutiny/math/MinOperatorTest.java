@@ -57,6 +57,17 @@ public class MinOperatorTest {
         Assertions.assertEquals("a", min);
     }
 
+    @Test
+    public void testWithRepeatedMinValues() {
+        AssertSubscriber<String> subscriber = Multi.createFrom()
+                .items("e", "d", "c", "c", "d", "c", "b")
+                .plug(Math.min())
+                .subscribe().withSubscriber(AssertSubscriber.create(10));
+
+        subscriber.awaitCompletion()
+                .assertItems("e", "d", "c", "b");
+    }
+
     @RepeatedTest(1000)
     public void testWithItemsAndFailure() {
         AssertSubscriber<String> subscriber = Multi.createFrom().items("e", "b", "c", "c", "a", "e", "a", "v", "x")
