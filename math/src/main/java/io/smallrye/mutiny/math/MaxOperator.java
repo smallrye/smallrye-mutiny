@@ -23,20 +23,16 @@ public class MaxOperator<T extends Comparable<T>> implements Function<Multi<T>, 
     public Multi<T> apply(Multi<T> multi) {
         return multi
                 .onItem().transformToMultiAndConcatenate(item -> {
-                    if (max.compareAndSet(null, item)) {
-                        return Multi.createFrom().item(item);
-                    }
-
-                    if (item == max.updateAndGet(t -> {
-                        if (t.compareTo(item) < 0) {
-                            return item;
+                    T prev = max.getAndAccumulate(item, (current, newItem) -> {
+                        if (current == null || newItem.compareTo(current) > 0) {
+                            return newItem;
                         }
-                        return t;
-                    })) {
+                        return current;
+                    });
+                    if (prev == null || item.compareTo(prev) > 0) {
                         return Multi.createFrom().item(item);
                     }
-
                     return Multi.createFrom().empty();
-                }).skip().repetitions();
+                });
     }
 }
