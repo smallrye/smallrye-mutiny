@@ -1,12 +1,19 @@
 package guides.infrastructure;
 
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.infrastructure.BootstrapConfiguration;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.infrastructure.MutinyScheduler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,5 +42,29 @@ public class InfrastructureTest {
 
         assertThat(Infrastructure.getDefaultExecutor()).isEqualTo(executor);
         assertThat(Infrastructure.getDefaultWorkerPool()).isInstanceOf(MutinyScheduler.class);
+    }
+
+    @Test
+    public void bootstrap() {
+        // <bootstrap>
+        ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
+        Logger droppedLogger = LoggerFactory.getLogger("mutiny.dropped");
+
+        Consumer<Throwable> droppedHandler = err -> droppedLogger.error("Dropped exception", err);
+        BooleanSupplier notOnEventLoop = () -> !Thread.currentThread().getName().startsWith("vert.x-eventloop-thread-");
+        Infrastructure.OperatorLogger operatorLogger = (id, event, value, failure) -> {
+            Logger logger = LoggerFactory.getLogger(id);
+            if (failure != null) {
+                logger.info("{} failure: {}", event, failure.getMessage());
+            } else {
+                logger.info("{} value: {}", event, value);
+            }
+        };
+
+        Infrastructure.bootstrap(new BootstrapConfiguration(scheduler, droppedHandler, notOnEventLoop, operatorLogger));
+        // </bootstrap>
+
+        assertThat(Infrastructure.getDefaultWorkerPool()).isSameAs(scheduler);
+        Infrastructure.reload();
     }
 }

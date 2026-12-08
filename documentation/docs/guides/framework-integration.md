@@ -28,3 +28,31 @@ You can configure the default executor using the `Infrastructure.setDefaultExecu
     
     If you are using Quarkus, the default executor is already configured to use the Quarkus worker thread pool.
     Logging is also configured correctly.
+
+## Bootstrapping the full infrastructure (ServiceLoader bypass)
+
+Frameworks that control application startup and want to avoid `ServiceLoader` entirely can configure all Mutiny infrastructure settings in one atomic call using `Infrastructure.bootstrap()`.
+
+This is an **advanced API** intended for framework makers. It replaces all individual `setX()` calls and skips any `ServiceLoader`-based discovery of interceptors and decorators.
+
+```java linenums="1"
+{{ insert('java/guides/infrastructure/InfrastructureTest.java', 'bootstrap') }}
+```
+
+The `BootstrapConfiguration` constructor requires the four mandatory settings:
+
+- **`defaultExecutor`** — the `ScheduledExecutorService` for all async operations
+- **`droppedExceptionHandler`** — handler for exceptions that cannot propagate downstream
+- **`canCallerThreadBeBlockedSupplier`** — whether the calling thread may block, used by operators that await
+- **`operatorLogger`** — logger for `Uni#log` and `Multi#log` events
+
+Optional settings are configured via setters:
+
+- **`setUniInterceptors` / `setMultiInterceptors` / `setCallbackDecorators`** — explicit lists of interceptors and decorators instead of using `ServiceLoader`
+- **`setCompletableFutureWrapper`** — optional wrapper applied to every `CompletableFuture`
+- **`setMultiOverflowDefaultBufferSize` / `setBufferSizeXs` / `setBufferSizeS`** — internal buffer tuning
+
+!!! warning
+
+    `Infrastructure.bootstrap()` must be called once, early in the application lifecycle, before any Mutiny pipeline is constructed.
+    Calling it after pipelines are in use leads to undefined behavior.
