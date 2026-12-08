@@ -48,7 +48,7 @@ The `BootstrapConfiguration` constructor requires the four mandatory settings:
 
 Optional settings are configured via setters:
 
-- **`setUniInterceptors` / `setMultiInterceptors` / `setCallbackDecorators`** — explicit lists of interceptors and decorators instead of using `ServiceLoader`
+- **`setUniInterceptorSupplier` / `setMultiInterceptorSupplier` / `setCallbackDecoratorSupplier`** — suppliers of interceptor and decorator arrays, resolved lazily on first access instead of using `ServiceLoader`. The returned arrays must be sorted by ordinal in ascending order. Each supplier is called at most once.
 - **`setCompletableFutureWrapper`** — optional wrapper applied to every `CompletableFuture`
 - **`setMultiOverflowDefaultBufferSize` / `setBufferSizeXs` / `setBufferSizeS`** — internal buffer tuning
 

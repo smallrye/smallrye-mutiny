@@ -157,9 +157,9 @@ class InfrastructureTest {
         Infrastructure.OperatorLogger eventLogger = (id, event, value, failure) -> logEvents.add(id);
 
         Infrastructure.bootstrap(new BootstrapConfiguration(testExecutor, droppedHandler, notBlocked, eventLogger)
-                .setUniInterceptors(List.of(uniSentinel))
-                .setMultiInterceptors(List.of(multiSentinel))
-                .setCallbackDecorators(List.of(decoratorSentinel)));
+                .setUniInterceptorSupplier(() -> new UniInterceptor[] { uniSentinel })
+                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { multiSentinel })
+                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[] { decoratorSentinel }));
 
         // Executor lazy paths
         assertThat(Infrastructure.getDefaultExecutor()).isSameAs(testExecutor);
@@ -261,7 +261,7 @@ class InfrastructureTest {
         };
 
         Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptors(List.of(interceptor)));
+                .setUniInterceptorSupplier(() -> new UniInterceptor[] { interceptor }));
 
         Uni.createFrom().item(1);
 
@@ -281,7 +281,7 @@ class InfrastructureTest {
         };
 
         Infrastructure.bootstrap(minimalConfig()
-                .setMultiInterceptors(List.of(interceptor)));
+                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { interceptor }));
 
         Multi.createFrom().item(1);
 
@@ -317,9 +317,9 @@ class InfrastructureTest {
             }
         };
 
-        // supply in reverse ordinal order to verify sorting
+        // caller supplies array sorted by ordinal ascending (required by contract)
         Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptors(List.of(high, low)));
+                .setUniInterceptorSupplier(() -> new UniInterceptor[] { low, high }));
 
         Uni.createFrom().item(1);
 
@@ -358,7 +358,7 @@ class InfrastructureTest {
         };
 
         Infrastructure.bootstrap(minimalConfig()
-                .setMultiInterceptors(List.of(high, low)));
+                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { low, high }));
 
         Multi.createFrom().item(1);
 
@@ -370,9 +370,9 @@ class InfrastructureTest {
     @DisplayName("bootstrap() with empty interceptor lists bypasses ServiceLoader")
     void bootstrapWithEmptyInterceptorListsBypasesServiceLoader() {
         Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptors(List.of())
-                .setMultiInterceptors(List.of())
-                .setCallbackDecorators(List.of()));
+                .setUniInterceptorSupplier(() -> new UniInterceptor[0])
+                .setMultiInterceptorSupplier(() -> new MultiInterceptor[0])
+                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[0]));
 
         assertThat(Uni.createFrom().item(1)).isNotNull();
         assertThat(Multi.createFrom().item(1)).isNotNull();

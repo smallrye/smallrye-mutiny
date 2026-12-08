@@ -4,7 +4,6 @@ import static io.smallrye.mutiny.helpers.ParameterValidation.nonNull;
 import static io.smallrye.mutiny.helpers.ParameterValidation.positive;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -41,11 +40,16 @@ public class Infrastructure {
     private static volatile ScheduledExecutorService DEFAULT_SCHEDULER;
     private static volatile Executor DEFAULT_EXECUTOR;
 
-    // Interceptors and decorators, null for ServiceLoader lazy init
+    // Interceptors and decorators, null for lazy init (supplier or ServiceLoader)
     private static volatile UniInterceptor[] UNI_INTERCEPTORS;
     private static volatile MultiInterceptor[] MULTI_INTERCEPTORS;
     private static volatile CallbackDecorator[] CALLBACK_DECORATORS;
     private static volatile UnaryOperator<CompletableFuture<?>> completableFutureWrapper;
+
+    // Lazy suppliers set by bootstrap(), resolved on first interceptor access
+    private static volatile Supplier<UniInterceptor[]> uniInterceptorSupplier;
+    private static volatile Supplier<MultiInterceptor[]> multiInterceptorSupplier;
+    private static volatile Supplier<CallbackDecorator[]> callbackDecoratorSupplier;
 
     // Handlers with defaults
     private static Consumer<Throwable> droppedExceptionHandler = PrintAndDumpThrowableConsumer.INSTANCE;
@@ -65,32 +69,40 @@ public class Infrastructure {
     private static int bufferSizeS = -1;
 
     /**
-     * Bootstrap the infrastructure and bypass all {@link ServiceLoader} code.
+     * Bootstrap the infrastructure and bypass {@link ServiceLoader}-based discovery.
      * <p>
      * This is an advanced API, to be used by framework makers.
+     * <p>
+     * The mandatory settings (executor, exception handler, blocking-thread supplier, operator logger) are applied
+     * immediately. Interceptors and decorators are provided as suppliers and resolved lazily on first access,
+     * allowing frameworks to defer their instantiation cost until a {@link Uni} or {@link Multi} is actually created.
+     * <p>
+     * This method must be called once, early in the application lifecycle, before any Mutiny pipeline is constructed.
      *
-     * @param conf the configuration.
+     * @param conf the bootstrap configuration; must not be {@code null}
      */
     public static void bootstrap(BootstrapConfiguration conf) {
         nonNull(conf, "conf");
 
-        UNI_INTERCEPTORS = conf.uniInterceptors().toArray(new UniInterceptor[0]);
-        sortByOrdinal(UNI_INTERCEPTORS);
+        // Clear arrays so lazy resolution triggers on first access
+        UNI_INTERCEPTORS = null;
+        MULTI_INTERCEPTORS = null;
+        CALLBACK_DECORATORS = null;
 
-        MULTI_INTERCEPTORS = conf.multiInterceptors().toArray(new MultiInterceptor[0]);
-        sortByOrdinal(MULTI_INTERCEPTORS);
+        // Store suppliers for lazy resolution on first interceptor access
+        uniInterceptorSupplier = conf.uniInterceptorSupplier();
+        multiInterceptorSupplier = conf.multiInterceptorSupplier();
+        callbackDecoratorSupplier = conf.callbackDecoratorSupplier();
 
-        CALLBACK_DECORATORS = conf.callbackDecorators().toArray(new CallbackDecorator[0]);
-        sortByOrdinal(CALLBACK_DECORATORS);
-
+        // Rest of the configuration
         setDefaultExecutor(conf.defaultExecutor());
-        setCompletableFutureWrapper(conf.completableFutureWrapper());
-        setDroppedExceptionHandler(conf.droppedExceptionHandler());
-        setCanCallerThreadBeBlockedSupplier(conf.canCallerThreadBeBlockedSupplier());
-        setOperatorLogger(conf.operatorLogger());
-        setMultiOverflowDefaultBufferSize(conf.multiOverflowDefaultBufferSize());
-        setBufferSizeXs(conf.bufferSizeXs());
-        setBufferSizeS(conf.bufferSizeS());
+        completableFutureWrapper = conf.completableFutureWrapper();
+        droppedExceptionHandler = conf.droppedExceptionHandler();
+        canCallerThreadBeBlockedSupplier = conf.canCallerThreadBeBlockedSupplier();
+        operatorLogger = conf.operatorLogger();
+        multiOverflowDefaultBufferSize = conf.multiOverflowDefaultBufferSize();
+        bufferSizeXs = conf.bufferSizeXs();
+        bufferSizeS = conf.bufferSizeS();
     }
 
     /**
@@ -101,6 +113,10 @@ public class Infrastructure {
     public static void reload() {
         DEFAULT_EXECUTOR = null;
         DEFAULT_SCHEDULER = null;
+
+        uniInterceptorSupplier = null;
+        multiInterceptorSupplier = null;
+        callbackDecoratorSupplier = null;
 
         clearInterceptors();
         reloadUniInterceptors();
@@ -232,36 +248,66 @@ public class Infrastructure {
     }
 
     private static UniInterceptor[] getUniInterceptors() {
-        if (UNI_INTERCEPTORS == null) {
+        UniInterceptor[] result = UNI_INTERCEPTORS;
+        if (result == null) {
             synchronized (Infrastructure.class) {
-                if (UNI_INTERCEPTORS == null) {
-                    reloadUniInterceptors();
+                result = UNI_INTERCEPTORS;
+                if (result == null) {
+                    Supplier<UniInterceptor[]> supplier = uniInterceptorSupplier;
+                    if (supplier != null) {
+                        result = supplier.get();
+                        uniInterceptorSupplier = null;
+                    } else {
+                        reloadUniInterceptors();
+                        result = UNI_INTERCEPTORS;
+                    }
+                    UNI_INTERCEPTORS = result;
                 }
             }
         }
-        return UNI_INTERCEPTORS;
+        return result;
     }
 
     private static MultiInterceptor[] getMultiInterceptors() {
-        if (MULTI_INTERCEPTORS == null) {
+        MultiInterceptor[] result = MULTI_INTERCEPTORS;
+        if (result == null) {
             synchronized (Infrastructure.class) {
-                if (MULTI_INTERCEPTORS == null) {
-                    reloadMultiInterceptors();
+                result = MULTI_INTERCEPTORS;
+                if (result == null) {
+                    Supplier<MultiInterceptor[]> supplier = multiInterceptorSupplier;
+                    if (supplier != null) {
+                        result = supplier.get();
+                        multiInterceptorSupplier = null;
+                    } else {
+                        reloadMultiInterceptors();
+                        result = MULTI_INTERCEPTORS;
+                    }
+                    MULTI_INTERCEPTORS = result;
                 }
             }
         }
-        return MULTI_INTERCEPTORS;
+        return result;
     }
 
     private static CallbackDecorator[] getCallbackDecorators() {
-        if (CALLBACK_DECORATORS == null) {
+        CallbackDecorator[] result = CALLBACK_DECORATORS;
+        if (result == null) {
             synchronized (Infrastructure.class) {
-                if (CALLBACK_DECORATORS == null) {
-                    reloadCallbackDecorators();
+                result = CALLBACK_DECORATORS;
+                if (result == null) {
+                    Supplier<CallbackDecorator[]> supplier = callbackDecoratorSupplier;
+                    if (supplier != null) {
+                        result = supplier.get();
+                        callbackDecoratorSupplier = null;
+                    } else {
+                        reloadCallbackDecorators();
+                        result = CALLBACK_DECORATORS;
+                    }
+                    CALLBACK_DECORATORS = result;
                 }
             }
         }
-        return CALLBACK_DECORATORS;
+        return result;
     }
 
     public static <T> Supplier<T> decorate(Supplier<T> supplier) {
@@ -484,10 +530,6 @@ public class Infrastructure {
         }
         interceptors.sort(MutinyInterceptorComparator.INSTANCE);
         return interceptors;
-    }
-
-    private static <T extends MutinyInterceptor> void sortByOrdinal(T[] interceptors) {
-        Arrays.sort(interceptors, MutinyInterceptorComparator.INSTANCE);
     }
 
     public static void clearInterceptors() {

@@ -3,11 +3,11 @@ package io.smallrye.mutiny.infrastructure;
 import static io.smallrye.mutiny.helpers.ParameterValidation.nonNull;
 import static io.smallrye.mutiny.helpers.ParameterValidation.positive;
 
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
@@ -19,6 +19,9 @@ import java.util.function.UnaryOperator;
  * must be provided at construction time. Optional settings (interceptors, decorators, buffer sizes) can be
  * configured via setters before the object is passed to {@link Infrastructure#bootstrap(BootstrapConfiguration)}.
  * Changes made after that call are ignored.
+ * <p>
+ * Interceptors and decorators are provided as suppliers of arrays, resolved lazily on first access.
+ * The arrays must be sorted by ordinal in ascending order. The supplier is called at most once.
  */
 public class BootstrapConfiguration {
 
@@ -27,9 +30,25 @@ public class BootstrapConfiguration {
     private final BooleanSupplier canCallerThreadBeBlockedSupplier;
     private final Infrastructure.OperatorLogger operatorLogger;
 
-    private List<UniInterceptor> uniInterceptors = List.of();
-    private List<MultiInterceptor> multiInterceptors = List.of();
-    private List<CallbackDecorator> callbackDecorators = List.of();
+    private Supplier<UniInterceptor[]> uniInterceptorSupplier = new Supplier<UniInterceptor[]>() {
+        @Override
+        public UniInterceptor[] get() {
+            return new UniInterceptor[0];
+        }
+    };
+    private Supplier<MultiInterceptor[]> multiInterceptorSupplier = new Supplier<MultiInterceptor[]>() {
+        @Override
+        public MultiInterceptor[] get() {
+            return new MultiInterceptor[0];
+        }
+    };
+    private Supplier<CallbackDecorator[]> callbackDecoratorSupplier = new Supplier<CallbackDecorator[]>() {
+        @Override
+        public CallbackDecorator[] get() {
+            return new CallbackDecorator[0];
+        }
+    };
+
     private UnaryOperator<CompletableFuture<?>> completableFutureWrapper;
     private int multiOverflowDefaultBufferSize = Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE;
     private int bufferSizeXs = Infrastructure.BUFFER_SIZE_XS_DEFAULT;
@@ -60,16 +79,16 @@ public class BootstrapConfiguration {
         return defaultExecutor;
     }
 
-    public List<UniInterceptor> uniInterceptors() {
-        return uniInterceptors;
+    public Supplier<UniInterceptor[]> uniInterceptorSupplier() {
+        return uniInterceptorSupplier;
     }
 
-    public List<MultiInterceptor> multiInterceptors() {
-        return multiInterceptors;
+    public Supplier<MultiInterceptor[]> multiInterceptorSupplier() {
+        return multiInterceptorSupplier;
     }
 
-    public List<CallbackDecorator> callbackDecorators() {
-        return callbackDecorators;
+    public Supplier<CallbackDecorator[]> callbackDecoratorSupplier() {
+        return callbackDecoratorSupplier;
     }
 
     public UnaryOperator<CompletableFuture<?>> completableFutureWrapper() {
@@ -101,35 +120,41 @@ public class BootstrapConfiguration {
     }
 
     /**
-     * Sets the {@link UniInterceptor} instances; must not be {@code null}.
+     * Sets a supplier for {@link UniInterceptor} instances, resolved lazily on first access.
+     * The returned array must be sorted by {@link UniInterceptor#ordinal()} in ascending order
+     * and is used directly (not copied). The supplier is called at most once.
      *
-     * @param uniInterceptors the interceptors to install
+     * @param uniInterceptorSupplier the supplier; must not be {@code null}
      * @return this configuration
      */
-    public BootstrapConfiguration setUniInterceptors(List<UniInterceptor> uniInterceptors) {
-        this.uniInterceptors = nonNull(uniInterceptors, "uniInterceptors");
+    public BootstrapConfiguration setUniInterceptorSupplier(Supplier<UniInterceptor[]> uniInterceptorSupplier) {
+        this.uniInterceptorSupplier = nonNull(uniInterceptorSupplier, "uniInterceptorSupplier");
         return this;
     }
 
     /**
-     * Sets the {@link MultiInterceptor} instances; must not be {@code null}.
+     * Sets a supplier for {@link MultiInterceptor} instances, resolved lazily on first access.
+     * The returned array must be sorted by {@link MultiInterceptor#ordinal()} in ascending order
+     * and is used directly (not copied). The supplier is called at most once.
      *
-     * @param multiInterceptors the interceptors to install
+     * @param multiInterceptorSupplier the supplier; must not be {@code null}
      * @return this configuration
      */
-    public BootstrapConfiguration setMultiInterceptors(List<MultiInterceptor> multiInterceptors) {
-        this.multiInterceptors = nonNull(multiInterceptors, "multiInterceptors");
+    public BootstrapConfiguration setMultiInterceptorSupplier(Supplier<MultiInterceptor[]> multiInterceptorSupplier) {
+        this.multiInterceptorSupplier = nonNull(multiInterceptorSupplier, "multiInterceptorSupplier");
         return this;
     }
 
     /**
-     * Sets the {@link CallbackDecorator} instances; must not be {@code null}.
+     * Sets a supplier for {@link CallbackDecorator} instances, resolved lazily on first access.
+     * The returned array must be sorted by {@link CallbackDecorator#ordinal()} in ascending order
+     * and is used directly (not copied). The supplier is called at most once.
      *
-     * @param callbackDecorators the decorators to install
+     * @param callbackDecoratorSupplier the supplier; must not be {@code null}
      * @return this configuration
      */
-    public BootstrapConfiguration setCallbackDecorators(List<CallbackDecorator> callbackDecorators) {
-        this.callbackDecorators = nonNull(callbackDecorators, "callbackDecorators");
+    public BootstrapConfiguration setCallbackDecoratorSupplier(Supplier<CallbackDecorator[]> callbackDecoratorSupplier) {
+        this.callbackDecoratorSupplier = nonNull(callbackDecoratorSupplier, "callbackDecoratorSupplier");
         return this;
     }
 

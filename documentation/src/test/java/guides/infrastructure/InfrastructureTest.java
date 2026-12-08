@@ -2,8 +2,11 @@ package guides.infrastructure;
 
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.BootstrapConfiguration;
+import io.smallrye.mutiny.infrastructure.CallbackDecorator;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
+import io.smallrye.mutiny.infrastructure.MultiInterceptor;
 import io.smallrye.mutiny.infrastructure.MutinyScheduler;
+import io.smallrye.mutiny.infrastructure.UniInterceptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
@@ -12,6 +15,7 @@ import java.time.Duration;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -61,10 +65,29 @@ public class InfrastructureTest {
             }
         };
 
-        Infrastructure.bootstrap(new BootstrapConfiguration(scheduler, droppedHandler, notOnEventLoop, operatorLogger));
+        // A counting interceptor - in practice this would be a framework-discovered implementation
+        AtomicInteger uniCreationCount = new AtomicInteger();
+        UniInterceptor countingInterceptor = new UniInterceptor() {
+            @Override
+            public <T> Uni<T> onUniCreation(Uni<T> uni) {
+                uniCreationCount.incrementAndGet();
+                return uni;
+            }
+        };
+
+        Infrastructure.bootstrap(new BootstrapConfiguration(scheduler, droppedHandler, notOnEventLoop, operatorLogger)
+                // Interceptors are supplied lazily — created on first Uni/Multi use, not at bootstrap time
+                .setUniInterceptorSupplier(() -> new UniInterceptor[] { countingInterceptor })
+                .setMultiInterceptorSupplier(() -> new MultiInterceptor[0])
+                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[0]));
         // </bootstrap>
 
         assertThat(Infrastructure.getDefaultWorkerPool()).isSameAs(scheduler);
+
+        // Interceptors are resolved lazily — the supplier fires on first Uni creation
+        Uni.createFrom().item(42).await().indefinitely();
+        assertThat(uniCreationCount.get()).isPositive();
+
         Infrastructure.reload();
     }
 }
