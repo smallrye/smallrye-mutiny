@@ -39,18 +39,15 @@ This is an **advanced API** intended for framework makers. It replaces all indiv
 {{ insert('java/guides/infrastructure/InfrastructureTest.java', 'bootstrap') }}
 ```
 
-The `BootstrapConfiguration` constructor requires the four mandatory settings:
+The parameters are:
 
 - **`defaultExecutor`** — the `ScheduledExecutorService` for all async operations
 - **`droppedExceptionHandler`** — handler for exceptions that cannot propagate downstream
 - **`canCallerThreadBeBlockedSupplier`** — whether the calling thread may block, used by operators that await
 - **`operatorLogger`** — logger for `Uni#log` and `Multi#log` events
-
-Optional settings are configured via setters:
-
-- **`setUniInterceptorSupplier` / `setMultiInterceptorSupplier` / `setCallbackDecoratorSupplier`** — suppliers of interceptor and decorator arrays, resolved lazily on first access instead of using `ServiceLoader`. The returned arrays must be sorted by ordinal in ascending order. Each supplier is called at most once.
-- **`setCompletableFutureWrapper`** — optional wrapper applied to every `CompletableFuture`
-- **`setMultiOverflowDefaultBufferSize` / `setBufferSizeXs` / `setBufferSizeS`** — internal buffer tuning
+- **`uniInterceptorSupplier` / `multiInterceptorSupplier` / `callbackDecoratorSupplier`** — suppliers of interceptor and decorator arrays, resolved lazily on first access instead of using `ServiceLoader`. The returned arrays must be sorted by ordinal in ascending order. Each supplier is called at most once.
+- **`completableFutureWrapper`** — wrapper applied to every `CompletableFuture`, or `null` to disable
+- **`overflowBufferSize` / `bufferSizeXs` / `bufferSizeS`** — internal buffer tuning
 
 !!! warning
 

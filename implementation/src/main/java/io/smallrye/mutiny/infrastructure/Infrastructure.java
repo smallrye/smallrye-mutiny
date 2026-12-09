@@ -69,40 +69,55 @@ public class Infrastructure {
     private static int bufferSizeS = -1;
 
     /**
-     * Bootstrap the infrastructure and bypass {@link ServiceLoader}-based discovery.
+     * Bootstrap the infrastructure with explicit parameters, bypassing {@link ServiceLoader}-based discovery.
      * <p>
      * This is an advanced API, to be used by framework makers.
      * <p>
-     * The mandatory settings (executor, exception handler, blocking-thread supplier, operator logger) are applied
-     * immediately. Interceptors and decorators are provided as suppliers and resolved lazily on first access,
-     * allowing frameworks to defer their instantiation cost until a {@link Uni} or {@link Multi} is actually created.
+     * Interceptor and decorator suppliers are resolved lazily on first access, allowing frameworks to defer their
+     * instantiation cost until a {@link Uni} or {@link Multi} is actually created.
      * <p>
      * This method must be called once, early in the application lifecycle, before any Mutiny pipeline is constructed.
      *
-     * @param conf the bootstrap configuration; must not be {@code null}
+     * @param defaultExecutor the default executor for async operations
+     * @param droppedExceptionHandler handler for exceptions that cannot propagate downstream
+     * @param canCallerThreadBeBlockedSupplier supplier indicating whether the calling thread may block
+     * @param operatorLogger logger for {@link Uni#log} and {@link Multi#log} events
+     * @param uniInterceptorSupplier supplier of {@link UniInterceptor} instances sorted by ordinal
+     * @param multiInterceptorSupplier supplier of {@link MultiInterceptor} instances sorted by ordinal
+     * @param callbackDecoratorSupplier supplier of {@link CallbackDecorator} instances sorted by ordinal
+     * @param completableFutureWrapper optional wrapper for {@link java.util.concurrent.CompletableFuture}, or {@code null}
+     * @param overflowBufferSize default buffer size for {@link io.smallrye.mutiny.groups.MultiOverflowStrategy#buffer()}
+     * @param bufferSizeXs extra-small internal buffer size
+     * @param bufferSizeS small internal buffer size
      */
-    public static void bootstrap(BootstrapConfiguration conf) {
-        nonNull(conf, "conf");
+    public static void bootstrap(
+            ScheduledExecutorService defaultExecutor,
+            Consumer<Throwable> droppedExceptionHandler,
+            BooleanSupplier canCallerThreadBeBlockedSupplier,
+            OperatorLogger operatorLogger,
+            Supplier<UniInterceptor[]> uniInterceptorSupplier,
+            Supplier<MultiInterceptor[]> multiInterceptorSupplier,
+            Supplier<CallbackDecorator[]> callbackDecoratorSupplier,
+            UnaryOperator<CompletableFuture<?>> completableFutureWrapper,
+            int overflowBufferSize, int bufferSizeXs, int bufferSizeS) {
 
-        // Clear arrays so lazy resolution triggers on first access
         UNI_INTERCEPTORS = null;
         MULTI_INTERCEPTORS = null;
         CALLBACK_DECORATORS = null;
 
-        // Store suppliers for lazy resolution on first interceptor access
-        uniInterceptorSupplier = conf.uniInterceptorSupplier();
-        multiInterceptorSupplier = conf.multiInterceptorSupplier();
-        callbackDecoratorSupplier = conf.callbackDecoratorSupplier();
+        Infrastructure.uniInterceptorSupplier = uniInterceptorSupplier;
+        Infrastructure.multiInterceptorSupplier = multiInterceptorSupplier;
+        Infrastructure.callbackDecoratorSupplier = callbackDecoratorSupplier;
 
-        // Rest of the configuration
-        setDefaultExecutor(conf.defaultExecutor());
-        completableFutureWrapper = conf.completableFutureWrapper();
-        droppedExceptionHandler = conf.droppedExceptionHandler();
-        canCallerThreadBeBlockedSupplier = conf.canCallerThreadBeBlockedSupplier();
-        operatorLogger = conf.operatorLogger();
-        multiOverflowDefaultBufferSize = conf.multiOverflowDefaultBufferSize();
-        bufferSizeXs = conf.bufferSizeXs();
-        bufferSizeS = conf.bufferSizeS();
+        setDefaultExecutor(defaultExecutor);
+
+        Infrastructure.completableFutureWrapper = completableFutureWrapper;
+        Infrastructure.droppedExceptionHandler = droppedExceptionHandler;
+        Infrastructure.canCallerThreadBeBlockedSupplier = canCallerThreadBeBlockedSupplier;
+        Infrastructure.operatorLogger = operatorLogger;
+        Infrastructure.multiOverflowDefaultBufferSize = overflowBufferSize;
+        Infrastructure.bufferSizeXs = bufferSizeXs;
+        Infrastructure.bufferSizeS = bufferSizeS;
     }
 
     /**

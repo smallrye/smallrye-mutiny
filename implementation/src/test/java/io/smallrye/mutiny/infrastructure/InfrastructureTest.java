@@ -40,9 +40,9 @@ class InfrastructureTest {
         }
     }
 
-    private BootstrapConfiguration minimalConfig() {
+    private ScheduledExecutorService newTestExecutor() {
         testExecutor = Executors.newSingleThreadScheduledExecutor();
-        return new BootstrapConfiguration(testExecutor, NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER);
+        return testExecutor;
     }
 
     @Test
@@ -120,7 +120,7 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() bypasses all ServiceLoader paths — all sentinel values survive lazy access")
     void bootstrapBypassesAllServiceLoaderPaths() {
-        Infrastructure.reload(); // ensure we start from a known ServiceLoader-discovered state
+        Infrastructure.reload();
 
         List<String> uniHits = new ArrayList<>();
         List<String> multiHits = new ArrayList<>();
@@ -156,10 +156,15 @@ class InfrastructureTest {
         BooleanSupplier notBlocked = () -> false;
         Infrastructure.OperatorLogger eventLogger = (id, event, value, failure) -> logEvents.add(id);
 
-        Infrastructure.bootstrap(new BootstrapConfiguration(testExecutor, droppedHandler, notBlocked, eventLogger)
-                .setUniInterceptorSupplier(() -> new UniInterceptor[] { uniSentinel })
-                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { multiSentinel })
-                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[] { decoratorSentinel }));
+        Infrastructure.bootstrap(
+                testExecutor, droppedHandler, notBlocked, eventLogger,
+                () -> new UniInterceptor[] { uniSentinel },
+                () -> new MultiInterceptor[] { multiSentinel },
+                () -> new CallbackDecorator[] { decoratorSentinel },
+                null,
+                Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT,
+                Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         // Executor lazy paths
         assertThat(Infrastructure.getDefaultExecutor()).isSameAs(testExecutor);
@@ -193,7 +198,11 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() installs the custom executor, bypassing ServiceLoader")
     void bootstrapSetsCustomExecutor() {
-        Infrastructure.bootstrap(minimalConfig());
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         assertThat(Infrastructure.getDefaultExecutor()).isSameAs(testExecutor);
         assertThat(Infrastructure.getDefaultWorkerPool()).isSameAs(testExecutor);
@@ -202,10 +211,10 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() sets all three buffer sizes")
     void bootstrapSetsBufferSizes() {
-        Infrastructure.bootstrap(minimalConfig()
-                .setMultiOverflowDefaultBufferSize(512)
-                .setBufferSizeXs(64)
-                .setBufferSizeS(1024));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, 512, 64, 1024);
 
         assertThat(Infrastructure.getMultiOverflowDefaultBufferSize()).isEqualTo(512);
         assertThat(Infrastructure.getBufferSizeXs()).isEqualTo(64);
@@ -215,9 +224,12 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() routes dropped exceptions to the custom handler")
     void bootstrapSetsDroppedExceptionHandler() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
         List<Throwable> captured = new ArrayList<>();
-        Infrastructure.bootstrap(new BootstrapConfiguration(testExecutor, captured::add, ALWAYS_BLOCKABLE, NOOP_LOGGER));
+        Infrastructure.bootstrap(
+                newTestExecutor(), captured::add, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         RuntimeException ex = new RuntimeException("oops");
         Infrastructure.handleDroppedException(ex);
@@ -228,8 +240,11 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() activates the custom canCallerThreadBeBlocked supplier")
     void bootstrapSetsCanCallerThreadBeBlockedSupplier() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        Infrastructure.bootstrap(new BootstrapConfiguration(testExecutor, NOOP_EXCEPTION_HANDLER, () -> false, NOOP_LOGGER));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, () -> false, NOOP_LOGGER,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         assertThat(Infrastructure.canCallerThreadBeBlocked()).isFalse();
     }
@@ -237,11 +252,13 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() activates the custom operator logger")
     void bootstrapSetsOperatorLogger() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
         List<String> events = new ArrayList<>();
         Infrastructure.OperatorLogger recordingLogger = (id, event, value, failure) -> events.add(id + ":" + event);
-        Infrastructure
-                .bootstrap(new BootstrapConfiguration(testExecutor, NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, recordingLogger));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, recordingLogger,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         Infrastructure.logFromOperator("my-op", "onItem", 42, null);
 
@@ -260,8 +277,12 @@ class InfrastructureTest {
             }
         };
 
-        Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptorSupplier(() -> new UniInterceptor[] { interceptor }));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[] { interceptor },
+                () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         Uni.createFrom().item(1);
 
@@ -280,8 +301,13 @@ class InfrastructureTest {
             }
         };
 
-        Infrastructure.bootstrap(minimalConfig()
-                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { interceptor }));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0],
+                () -> new MultiInterceptor[] { interceptor },
+                () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         Multi.createFrom().item(1);
 
@@ -318,8 +344,12 @@ class InfrastructureTest {
         };
 
         // caller supplies array sorted by ordinal ascending (required by contract)
-        Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptorSupplier(() -> new UniInterceptor[] { low, high }));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[] { low, high },
+                () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         Uni.createFrom().item(1);
 
@@ -357,8 +387,13 @@ class InfrastructureTest {
             }
         };
 
-        Infrastructure.bootstrap(minimalConfig()
-                .setMultiInterceptorSupplier(() -> new MultiInterceptor[] { low, high }));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0],
+                () -> new MultiInterceptor[] { low, high },
+                () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         Multi.createFrom().item(1);
 
@@ -369,76 +404,13 @@ class InfrastructureTest {
     @Test
     @DisplayName("bootstrap() with empty interceptor lists bypasses ServiceLoader")
     void bootstrapWithEmptyInterceptorListsBypasesServiceLoader() {
-        Infrastructure.bootstrap(minimalConfig()
-                .setUniInterceptorSupplier(() -> new UniInterceptor[0])
-                .setMultiInterceptorSupplier(() -> new MultiInterceptor[0])
-                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[0]));
+        Infrastructure.bootstrap(
+                newTestExecutor(), NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER,
+                () -> new UniInterceptor[0], () -> new MultiInterceptor[0], () -> new CallbackDecorator[0],
+                null, Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT, Infrastructure.BUFFER_SIZE_S_DEFAULT);
 
         assertThat(Uni.createFrom().item(1)).isNotNull();
         assertThat(Multi.createFrom().item(1)).isNotNull();
-    }
-
-    // --- BootstrapConfiguration validation ---
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects null defaultExecutor")
-    void bootstrapConfigRejectsNullExecutor() {
-        assertThatThrownBy(() -> new BootstrapConfiguration(null, NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, NOOP_LOGGER))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("defaultExecutor");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects null droppedExceptionHandler")
-    void bootstrapConfigRejectsNullDroppedExceptionHandler() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> new BootstrapConfiguration(testExecutor, null, ALWAYS_BLOCKABLE, NOOP_LOGGER))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("droppedExceptionHandler");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects null canCallerThreadBeBlockedSupplier")
-    void bootstrapConfigRejectsNullBlockingSupplier() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> new BootstrapConfiguration(testExecutor, NOOP_EXCEPTION_HANDLER, null, NOOP_LOGGER))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("canCallerThreadBeBlockedSupplier");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects null operatorLogger")
-    void bootstrapConfigRejectsNullOperatorLogger() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> new BootstrapConfiguration(testExecutor, NOOP_EXCEPTION_HANDLER, ALWAYS_BLOCKABLE, null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("operatorLogger");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects zero multiOverflowDefaultBufferSize")
-    void bootstrapConfigRejectsNonPositiveMultiOverflowBufferSize() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> minimalConfig().setMultiOverflowDefaultBufferSize(0))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("multiOverflowDefaultBufferSize");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects zero bufferSizeXs")
-    void bootstrapConfigRejectsNonPositiveBufferSizeXs() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> minimalConfig().setBufferSizeXs(0))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("bufferSizeXs");
-    }
-
-    @Test
-    @DisplayName("BootstrapConfiguration rejects zero bufferSizeS")
-    void bootstrapConfigRejectsNonPositiveBufferSizeS() {
-        testExecutor = Executors.newSingleThreadScheduledExecutor();
-        assertThatThrownBy(() -> minimalConfig().setBufferSizeS(0))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("bufferSizeS");
     }
 }

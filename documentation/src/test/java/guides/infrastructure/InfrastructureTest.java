@@ -1,7 +1,6 @@
 package guides.infrastructure;
 
 import io.smallrye.mutiny.Uni;
-import io.smallrye.mutiny.infrastructure.BootstrapConfiguration;
 import io.smallrye.mutiny.infrastructure.CallbackDecorator;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.infrastructure.MultiInterceptor;
@@ -65,7 +64,7 @@ public class InfrastructureTest {
             }
         };
 
-        // A counting interceptor - in practice this would be a framework-discovered implementation
+        // A counting interceptor — in practice this would be a framework-discovered implementation
         AtomicInteger uniCreationCount = new AtomicInteger();
         UniInterceptor countingInterceptor = new UniInterceptor() {
             @Override
@@ -75,11 +74,16 @@ public class InfrastructureTest {
             }
         };
 
-        Infrastructure.bootstrap(new BootstrapConfiguration(scheduler, droppedHandler, notOnEventLoop, operatorLogger)
-                // Interceptors are supplied lazily — created on first Uni/Multi use, not at bootstrap time
-                .setUniInterceptorSupplier(() -> new UniInterceptor[] { countingInterceptor })
-                .setMultiInterceptorSupplier(() -> new MultiInterceptor[0])
-                .setCallbackDecoratorSupplier(() -> new CallbackDecorator[0]));
+        // Interceptors are supplied lazily — created on first Uni/Multi use, not at bootstrap time
+        Infrastructure.bootstrap(
+                scheduler, droppedHandler, notOnEventLoop, operatorLogger,
+                () -> new UniInterceptor[] { countingInterceptor },
+                () -> new MultiInterceptor[0],
+                () -> new CallbackDecorator[0],
+                null,
+                Infrastructure.MULTI_OVERFLOW_DEFAULT_BUFFER_SIZE,
+                Infrastructure.BUFFER_SIZE_XS_DEFAULT,
+                Infrastructure.BUFFER_SIZE_S_DEFAULT);
         // </bootstrap>
 
         assertThat(Infrastructure.getDefaultWorkerPool()).isSameAs(scheduler);
