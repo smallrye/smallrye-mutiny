@@ -571,9 +571,6 @@ documentation/src/main/jekyll/.ruby-version
 .project
 .classpath
 
-# MkDocs site output
-documentation/site/
-
 # Sdkman
 .sdkmanrc
 

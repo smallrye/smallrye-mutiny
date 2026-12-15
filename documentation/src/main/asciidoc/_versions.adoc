@@ -1,0 +1,4 @@
+// GENERATED FILE, DO NOT EDIT DIRECTLY (see .build/UpdateDocsAttributesFiles.java)
+:project-version: 3.3.2
+:versions-mutiny: 3.3.2
+:versions-vertx-bindings: 3.23.1
