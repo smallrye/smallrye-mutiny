@@ -13,7 +13,12 @@ public final class HalfSerializer {
         // avoid direct instantiation.
     }
 
-    private static final Exception COMPLETION_PLACEHOLDER = new Exception("This is a completion placeholder");
+    /**
+     * Has no stack trace, see {@link Subscriptions#TERMINATED}.
+     */
+    private static final Exception COMPLETION_PLACEHOLDER = new Exception("This is a completion placeholder", null, false,
+            false) {
+    };
 
     /**
      * Propagates the given item if possible and terminates if there was a completion or failure event happening during

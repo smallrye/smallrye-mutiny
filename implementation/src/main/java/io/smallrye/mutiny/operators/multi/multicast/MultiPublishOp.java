@@ -143,7 +143,11 @@ public final class MultiPublishOp<T> extends ConnectableMulti<T> {
          */
         private final AtomicReference<Throwable> failureOrCompletion = new AtomicReference<>();
 
-        private static final Throwable COMPLETED = new Exception();
+        /**
+         * Has no stack trace, see {@link io.smallrye.mutiny.helpers.Subscriptions#TERMINATED}.
+         */
+        private static final Throwable COMPLETED = new Exception(null, null, false, false) {
+        };
 
         private final Queue<T> queue;
 
