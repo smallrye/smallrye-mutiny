@@ -14,7 +14,11 @@ import io.smallrye.mutiny.subscription.UniSubscription;
 
 public class Subscriptions {
 
-    public static final Throwable TERMINATED = new Exception("Terminated");
+    /**
+     * Has no stack trace: it would keep the class loaders of the first callers reachable for as long as this class is.
+     */
+    public static final Throwable TERMINATED = new Exception("Terminated", null, false, false) {
+    };
 
     private Subscriptions() {
         // avoid direct instantiation
