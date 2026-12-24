@@ -12,6 +12,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,6 +30,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import io.smallrye.mutiny.CompositeException;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.helpers.test.DelayRecordingExecutor;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import io.smallrye.mutiny.operators.MultiOnFailureRetryTest;
 import io.smallrye.mutiny.unchecked.Unchecked;
@@ -199,6 +205,148 @@ public class UniOnFailureRetryTest {
                 .await().atMost(Duration.ofSeconds(5));
 
         assertThat(value).isEqualTo("done");
+    }
+
+    private static Uni<String> alwaysFailing(AtomicInteger attempts) {
+        return Uni.createFrom().deferred(() -> {
+            attempts.incrementAndGet();
+            return Uni.createFrom().failure(new IOException("boom"));
+        });
+    }
+
+    private static void awaitFailure(Uni<String> uni) {
+        assertThatThrownBy(() -> uni.await().atMost(Duration.ofSeconds(10)))
+                .hasRootCauseInstanceOf(IOException.class);
+    }
+
+    @Test
+    public void testRetryWithBackOffAtMostIsCountedPerSubscription() {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<String> uni = alwaysFailing(attempts).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0).atMost(3);
+            for (int i = 0; i < 3; i++) {
+                attempts.set(0);
+                executor.delays().clear();
+                awaitFailure(uni);
+                assertThat(attempts).hasValue(4);
+                assertThat(executor.delays()).containsExactly(10L, 20L, 40L);
+            }
+        }
+    }
+
+    @Test
+    public void testRetryWithBackOffIndefinitelyIsCountedPerSubscription() {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<String> uni = Uni.createFrom().deferred(() -> {
+                if (attempts.incrementAndGet() < 3) {
+                    return Uni.createFrom().failure(new IOException("boom"));
+                }
+                return Uni.createFrom().item("done");
+            }).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0).indefinitely();
+            for (int i = 0; i < 3; i++) {
+                attempts.set(0);
+                executor.delays().clear();
+                assertThat(uni.await().atMost(Duration.ofSeconds(10))).isEqualTo("done");
+                assertThat(executor.delays()).containsExactly(10L, 20L);
+            }
+        }
+    }
+
+    @Test
+    public void testRetryWithBackOffAtMostWithConcurrentSubscriptions() throws Exception {
+        int subscriptions = 4;
+        AtomicInteger attempts = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(subscriptions);
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<String> uni = alwaysFailing(attempts).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0).atMost(3);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < subscriptions; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    awaitFailure(uni);
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get(20, TimeUnit.SECONDS);
+            }
+            assertThat(attempts).hasValue(4 * subscriptions);
+            assertThat(executor.delays()).hasSize(3 * subscriptions);
+            assertThat(executor.delays().stream().filter(d -> d == 10L).count()).isEqualTo(subscriptions);
+            assertThat(executor.delays().stream().filter(d -> d == 20L).count()).isEqualTo(subscriptions);
+            assertThat(executor.delays().stream().filter(d -> d == 40L).count()).isEqualTo(subscriptions);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    public void testRetryWithBackOffExpireInIsCountedFromSubscription() throws InterruptedException {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<String> uni = alwaysFailing(attempts).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0).expireIn(200);
+            // The window of the first subscription would be over if it was counted from the assembly
+            Thread.sleep(400);
+            for (int i = 0; i < 2; i++) {
+                attempts.set(0);
+                awaitFailure(uni);
+                assertThat(attempts.get()).isGreaterThan(1);
+            }
+        }
+    }
+
+    @Test
+    public void testRetryWithBackOffExpireAtIsAbsolute() throws InterruptedException {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<String> uni = alwaysFailing(attempts).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0)
+                    .expireAt(System.currentTimeMillis() + 200);
+            Thread.sleep(400);
+            for (int i = 0; i < 2; i++) {
+                attempts.set(0);
+                awaitFailure(uni);
+                assertThat(attempts).hasValue(1);
+            }
+        }
+    }
+
+    @Test
+    public void testRetryWithBackOffExpireInWithHugeValue() {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            String value = Uni.createFrom().<String> deferred(() -> {
+                if (attempts.incrementAndGet() < 3) {
+                    return Uni.createFrom().failure(new IOException("boom"));
+                }
+                return Uni.createFrom().item("done");
+            }).onFailure().retry().withExecutor(executor).withBackOff(Duration.ofMillis(10)).expireIn(Long.MAX_VALUE)
+                    .await().atMost(Duration.ofSeconds(10));
+            assertThat(value).isEqualTo("done");
+            assertThat(attempts).hasValue(3);
+        }
+    }
+
+    @Test
+    public void testNestedRetryWithBackOffGetsAllInnerRetries() {
+        AtomicInteger withBackOff = new AtomicInteger();
+        AtomicInteger withoutBackOff = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            awaitFailure(alwaysFailing(withBackOff).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10)).atMost(2)
+                    .onFailure().retry().atMost(2));
+        }
+        awaitFailure(alwaysFailing(withoutBackOff).onFailure().retry().atMost(2)
+                .onFailure().retry().atMost(2));
+        assertThat(withoutBackOff).hasValue(9);
+        assertThat(withBackOff).hasValue(9);
     }
 
     @Test

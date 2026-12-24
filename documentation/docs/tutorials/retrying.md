@@ -47,6 +47,7 @@ Optionally, you can also configure a jitter to add a pinch of randomness to the 
 
 When using exponential backoff, you may not want to configure the max number of attempts (`atMost`), but a deadline.
 To do so, use either `expireIn` or `expireAt`.
+The attempts and the `expireIn` time are counted for each subscription, while `expireAt` is an absolute time.
 
 ## Deciding to retry
 

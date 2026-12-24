@@ -118,14 +118,23 @@ public class UniRetry<T> {
      * If expiration time is passed, the last failure is propagated.
      * Backoff must be configured.
      *
-     * @param expireIn relative time in millis that specifies when to give up
+     * @param expireIn relative time in millis that specifies when to give up. The time is counted from the moment
+     *        of each subscription, not from the moment this {@link Uni} is assembled.
      * @return a new {@link Uni} retrying to subscribe to the current {@link Uni} until it gets an item or until
      *         expiration {@code expireIn}. When the expiration is reached, the last failure is propagated.
      * @throws IllegalArgumentException if back off not configured
      */
     @CheckReturnValue
     public Uni<T> expireIn(long expireIn) {
-        return expireAt(System.currentTimeMillis() + expireIn);
+        if (!backOffConfigured) {
+            throw new IllegalArgumentException(
+                    "Invalid retry configuration, `expiresAt/expiresIn` must be used with a back-off configuration");
+        }
+        ScheduledExecutorService pool = (this.executor == null) ? Infrastructure.getDefaultWorkerPool() : this.executor;
+        Function<Multi<Throwable>, Flow.Publisher<Long>> factory = ExponentialBackoff
+                .randomExponentialBackoffFunctionExpireIn(expireIn,
+                        initialBackOffDuration, maxBackoffDuration, jitter, pool);
+        return upstream.toMulti().onFailure(onFailurePredicate).retry().when(factory).toUni();
     }
 
     /**
