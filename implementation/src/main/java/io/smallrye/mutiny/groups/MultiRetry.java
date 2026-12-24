@@ -122,7 +122,8 @@ public class MultiRetry<T> {
      * If expiration time is passed, the last failure is propagated.
      * Backoff must be configured.
      *
-     * @param expireIn relative time in millis that specifies when to give up
+     * @param expireIn relative time in millis that specifies when to give up. The time is counted from the moment
+     *        of each subscription, not from the moment this {@link Multi} is assembled.
      * @return a new {@link Multi} retrying to subscribe to the current
      *         {@link Multi} until it gets an item or until expiration {@code expireIn}. When the expiration is reached,
      *         the last failure is propagated.
@@ -130,7 +131,17 @@ public class MultiRetry<T> {
      */
     @CheckReturnValue
     public Multi<T> expireIn(long expireIn) {
-        return expireAt(System.currentTimeMillis() + expireIn);
+        if (!backOffConfigured) {
+            throw new IllegalArgumentException(
+                    "Invalid retry configuration, `expiresAt/expiresIn` must be used with a back-off configuration");
+        }
+        ScheduledExecutorService pool = (this.executor == null) ? Infrastructure.getDefaultWorkerPool() : this.executor;
+        Function<Multi<Throwable>, Publisher<Long>> whenStreamFactory = ExponentialBackoff
+                .randomExponentialBackoffFunctionExpireIn(expireIn,
+                        initialBackOff, maxBackoff, jitter, pool);
+
+        return Infrastructure.onMultiCreation(
+                new MultiRetryWhenOp<>(upstream, onFailurePredicate, whenStreamFactory));
     }
 
     /**

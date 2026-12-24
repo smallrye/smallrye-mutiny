@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import io.smallrye.mutiny.CompositeException;
 import io.smallrye.mutiny.TestException;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.helpers.test.DelayRecordingExecutor;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 
 public class UniOnFailureRetryUntilTest {
@@ -207,4 +210,23 @@ public class UniOnFailureRetryUntilTest {
         assertThat(count).hasValue(1);
     }
 
+    @Test
+    public void testBackOffWithUntilIsCountedPerSubscription() {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Uni<Integer> uni = Uni.createFrom().<Integer> deferred(() -> {
+                attempts.incrementAndGet();
+                return Uni.createFrom().failure(new IOException("boom"));
+            }).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0)
+                    .until(t -> attempts.get() < 3);
+            for (int i = 0; i < 3; i++) {
+                attempts.set(0);
+                executor.delays().clear();
+                assertThrows(CompletionException.class, () -> uni.await().atMost(Duration.ofSeconds(10)));
+                assertThat(attempts).hasValue(3);
+                assertThat(executor.delays()).containsExactly(10L, 20L);
+            }
+        }
+    }
 }

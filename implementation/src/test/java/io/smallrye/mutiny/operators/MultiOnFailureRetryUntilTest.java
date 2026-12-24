@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.helpers.test.AssertSubscriber;
+import io.smallrye.mutiny.helpers.test.DelayRecordingExecutor;
 import io.smallrye.mutiny.operators.multi.processors.UnicastProcessor;
 
 public class MultiOnFailureRetryUntilTest {
@@ -258,5 +259,26 @@ public class MultiOnFailureRetryUntilTest {
                 .hasSize(3);
         assertThat(timestamps.get(2) - timestamps.get(1))
                 .isGreaterThan(timestamps.get(1) - timestamps.get(0));
+    }
+
+    @Test
+    public void testBackOffWithUntilIsCountedPerSubscription() {
+        AtomicInteger attempts = new AtomicInteger();
+        try (DelayRecordingExecutor executor = new DelayRecordingExecutor()) {
+            Multi<Integer> multi = Multi.createFrom().<Integer> deferred(() -> {
+                attempts.incrementAndGet();
+                return Multi.createFrom().failure(new IOException("boom"));
+            }).onFailure().retry().withExecutor(executor)
+                    .withBackOff(Duration.ofMillis(10), Duration.ofSeconds(1)).withJitter(0)
+                    .until(t -> attempts.get() < 3);
+            for (int i = 0; i < 3; i++) {
+                attempts.set(0);
+                executor.delays().clear();
+                multi.subscribe().withSubscriber(AssertSubscriber.create(1))
+                        .awaitFailure().assertFailedWith(IOException.class, "boom");
+                assertThat(attempts).hasValue(3);
+                assertThat(executor.delays()).containsExactly(10L, 20L);
+            }
+        }
     }
 }
